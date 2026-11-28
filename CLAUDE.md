@@ -13,13 +13,13 @@
 
 ---
 
-## 📊 Estado Actual (2026-10-01)
+## 📊 Estado Actual (2026-11-27)
 
 ### ✅ Completado y en producción
 
 **Flujo del participante**
 - Autenticación Firebase (email/password, persistencia de sesión)
-- Pantalla de bienvenida con **historial de sesiones previas** del usuario
+- **Mapa de niveles** al iniciar sesión (ver sección dedicada abajo); reemplazó a la pantalla de bienvenida con historial. El historial ahora vive en **"Mi récord"**
 - **Pre-test**: 10 preguntas (Formulario A)
 - **3 niveles × 3 escenarios** aleatorios (WhatsApp/Email, SMS, Redes Sociales)
 - **Post-test**: 10 preguntas (Formulario B — preguntas distintas al A, emparejadas por constructo)
@@ -50,7 +50,7 @@
 | Momento | Imagen |
 |---|---|
 | Login | `buho1` (detective con lupa) |
-| Bienvenida | `buho5` (alas abiertas, feliz) |
+| Mapa de niveles | `buho3` (investigando); `buho5` (feliz) en modo práctica |
 | Intro de cada nivel | `buho3` (investigando) |
 | Escenario (junto a la nube de texto) | `buho2` (con celular) |
 | Feedback correcto / incorrecto | `buho7` (pulgar arriba) / `buho4` (serio) |
@@ -147,7 +147,7 @@ raíz/
     │   ├── results.js         # Comparación pre/post + pantalla final
     │   ├── admin-ui.js        # Panel admin completo (participantes, sesiones, escenarios, preguntas, Vista 2)
     │   ├── stats.js           # Funciones estadísticas puras (media, DE, prueba t, beta incompleta)
-    │   ├── export.js          # Reiniciar juego / exportar
+    │   ├── export.js          # Exportar resultados de la sesión en JSON (el reinicio ya no existe: el recorrido se guarda en `progreso`)
     │   └── mensaje-renderer.js # Render de mensajes dinámicos (WhatsApp/SMS/email/facebook)
     ├── firebase/
     │   ├── config.js          # Init Firebase con env vars
@@ -197,6 +197,7 @@ raíz/
 ### Reglas de Firestore (`firestore.rules`)
 - Usuario: lee/escribe **solo su propio** perfil; crea/lee **solo sus propias** sesiones.
 - Admin (`role == 'admin'`): lee/escribe/borra todo; puede `update` sesiones (necesario para migración).
+- `practicas`: el usuario crea y lee solo las suyas; el admin lee y borra todas.
 - `scenarios` / `questions`: lectura para autenticados, escritura solo admin.
 
 ---
@@ -219,7 +220,7 @@ raíz/
 
 ## 🔧 Flujos internos clave
 
-- **Router**: `goTo(id)` en `state.js` activa la pantalla y dispara `screen-change`. `main.js` escucha ese evento para recargar el historial al entrar a `p-bienvenida` (siempre actualizado tras jugar).
+- **Router**: `goTo(id)` en `state.js` activa la pantalla y dispara `screen-change`. `main.js` escucha ese evento (hoy solo lo usa el menú hamburguesa para cerrarse). El mapa se redibuja con `mostrarMapa()` en `recorrido.js` tras cada paso.
 - **Contenido por sesión**: `content-loader.js` intenta cargar escenarios/preguntas de Firestore; si no hay, cae a los archivos locales (`escenarios-full.js`, forms A/B).
 - **Guardado de sesión**: `finalizarSUS()` en `sus.js` arma el documento y lo guarda vía `saveSession()`.
 - **Sincronización de contenido** (admin → Escenarios): 4 botones — enlaces de páginas falsas, consecuencias (`consecuencias_mal`), opciones y respuestas (`opciones` + `consecuencia_ok`), y narración del búho (`narracion`). Necesarios porque editar `escenarios-full.js` **no** actualiza los documentos ya guardados en Firestore (empareja por `nivel` + `idx`). Tras cambiar texto de escenarios: desplegar y luego pulsar el botón que corresponda.
@@ -269,7 +270,7 @@ npm run deploy   # build + deploy hosting y firestore rules (requiere firebase l
 
 **2026-06 → 2026-09 · Base y admin**
 - Arquitectura Vite + Firebase, flujo completo, 15 páginas falsas, winstreak.
-- Timer por pregunta (`tiempoSegundos`), pantalla de bienvenida con historial, carrusel de pre/post-test en desktop.
+- Timer por pregunta (`tiempoSegundos`), pantalla de bienvenida con historial (luego reemplazada por el mapa), carrusel de pre/post-test en desktop.
 - Admin: buscador, detalle de participante y de sesión, eliminar participante, tasas de éxito, `firestore.rules`.
 - Contenido: `consecuencias_mal` por opción, opciones sin auto-delación, botones de sincronización a Firestore.
 - Vista 2 (estadística descriptiva, prueba t pareada, KAB, CSV) y renombre `sus` → `kab` con migración.
@@ -295,6 +296,35 @@ npm run deploy   # build + deploy hosting y firestore rules (requiere firebase l
 - Menú hamburguesa y botón "Menú de niveles" con confirmación (ver Mapa).
 - Registro con campos **Nombres** y **Apellidos** (se guarda además `nombre` combinado por compatibilidad con admin/CSV).
 - Se evaluó reducir pre/post a 5 preguntas y se descartó.
+
+**2026-11-27 · Estado del repositorio**
+- Todo lo anterior está en `master` (último commit de código `ec8efd0`, push hecho) y **desplegado** en Hosting y reglas de Firestore.
+
+---
+
+## 🔬 Pendiente de decisión: categorías de escenarios por constructo (Top 3 de fallos en admin)
+
+**Objetivo**: mostrar en el admin un Top 3 de los constructos (los del pre/post-test) en los que más fallan los participantes, contando **solo el primer recorrido**.
+
+**Mapeo propuesto** de los 27 escenarios (`nivel-idx`) a los 10 constructos:
+- Smishing (recompensa falsa): 2-5, 2-7
+- Phishing WhatsApp: 1-0, 1-4, 1-6, 1-8, 3-7
+- Smishing (amenaza): 2-0, 2-1, 2-2, 2-3, 2-6, 2-8
+- Señales de alerta web: **ninguno** (sin cobertura)
+- Ingeniería social familiar: 3-3
+- Redes sociales (sorteo falso): 3-0, 3-4, 3-6, 3-8
+- Redes sociales (cuenta hackeada): 3-1
+- Fraude financiero (transferencia urgente): 2-4, 3-2, 3-5 (asignaciones forzadas: empleo e inversión por el pago)
+- Fraude financiero (Yape/Plin falso): 1-2
+- Phishing por correo: 1-1, 1-3, 1-5, 1-7
+
+**Métrica**: % de fallo por constructo = incorrectas / intentos (entrar al enlace fraudulento cuenta como fallo); mostrar también nº de intentos. Con pocos participantes el ranking es inestable (cada jugador ve 3 de 9 escenarios al azar).
+
+**Limitación de datos (importante)**: `juego.historial` guarda `{nivel, escenario, correcto, delta, streakBonus, tiempoSegundos}`, donde `escenario` es la **posición 0–2** dentro de los 3 escenarios elegidos al azar, **no** el idx del pool, y esa selección no se guarda. Por eso las sesiones ya guardadas **no se pueden clasificar por constructo**. Hay que guardar `idx` del pool y el constructo en cada respuesta nueva; solo los participantes posteriores entrarían al Top 3.
+
+**Decisiones abiertas**:
+1. "Señales de alerta web" no tiene escenarios: ¿reemplazarlo solo en la categorización (recomendado: el test queda intacto) o también cambiar la pregunta 4 de los formularios A y B (rompe la comparabilidad pre/post de quienes ya respondieron)? Si se reemplaza, ¿por qué categoría (p. ej. "Inversión o empleo falso")?
+2. Participantes antiguos: (A) dejarlos fuera del Top 3 por constructo, mostrando "N incluidos, M anteriores sin clasificar" (recomendado), o (A+B) además un ranking aparte por nivel/canal con sus datos.
 
 ---
 

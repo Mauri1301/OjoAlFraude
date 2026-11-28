@@ -9,6 +9,7 @@ import { TEST_QUESTIONS_FULL } from '../data/test-questions-full.js';
 import { ESCENARIOS } from '../data/escenarios.js';
 import { SUS_PREGUNTAS, LIKERT_LABELS } from '../data/nivel-config.js';
 import { mean, stdDev, pairedTTest } from './stats.js';
+import { analizar, csvDeFilas } from './analisis.js';
 
 let _allUsers = [];
 let _sessions = [];
@@ -314,6 +315,7 @@ export async function eliminarParticipante(uid) {
 ══════════════════════════════════════════════ */
 
 let _statsRows = [];   // filas para exportar CSV
+let _statsAnon = [];   // filas del CSV anónimo (P01…)
 
 // Devuelve la PRIMERA sesión de cada participante (menor timestamp)
 function primeraSesionPorParticipante(participantes, sesiones) {
@@ -360,6 +362,7 @@ export async function cargarEstadisticas() {
           <span class="body-sm text-muted">Participantes registrados: <strong>${participantes.length}</strong></span>
         </div>`;
       _statsRows = [];
+      _statsAnon = [];
       return;
     }
 
@@ -408,6 +411,10 @@ export async function cargarEstadisticas() {
     // Prueba t (requiere n ≥ 2)
     const tt = validos.length >= 2 ? pairedTTest(O1, O2) : null;
 
+    // Pruebas ampliadas (Shapiro-Wilk, Wilcoxon, tamaño del efecto, constructos, flujo)
+    const adv = analizar({ participantes, sesiones, validos, A: TEST_QUESTIONS_A, B: TEST_QUESTIONS_B });
+    _statsAnon = adv.filas;
+
     // KAB: medias y distribuciones por ítem
     const kabPorItem = [0, 1, 2].map(qi => {
       const vals = validos
@@ -423,13 +430,13 @@ export async function cargarEstadisticas() {
       return todos.length ? mean(todos) : null;
     })();
 
-    cont.innerHTML = renderEstadisticas(desc, tt, kabPorItem, kabGlobal);
+    cont.innerHTML = renderEstadisticas(desc, tt, kabPorItem, kabGlobal, adv);
   } catch (err) {
     cont.innerHTML = `<span class="form-error">Error al calcular: ${err.message}</span>`;
   }
 }
 
-function renderEstadisticas(d, tt, kabPorItem, kabGlobal) {
+export function renderEstadisticas(d, tt, kabPorItem, kabGlobal, adv) {
   const fmt = (x, dec = 2) => (x === null || x === undefined || Number.isNaN(x)) ? '—' : Number(x).toFixed(dec);
 
   // Tarjetas descriptivas
@@ -462,27 +469,31 @@ function renderEstadisticas(d, tt, kabPorItem, kabGlobal) {
   };
 
   // Prueba t
-  let tHtml;
+  let tHtml, conclusionHtml = '';
   if (!tt) {
     tHtml = '<p class="body-sm text-muted">Se requieren al menos 2 participantes para la prueba t.</p>';
   } else {
-    const significativo = tt.pOne < 0.05;
-    const conclusion = significativo
-      ? 'Se rechaza H₀. OjoAlFraude produjo una mejora significativa en la concientización.'
-      : 'No se rechaza H₀. No es posible afirmar que la mejora no sea producto del azar.';
+    const significativo = adv.conclusion.significativo;
     tHtml = `
       <div class="stats-grid">
         <div class="stats-cell"><span class="body-sm text-muted">Estadístico t</span><span class="title-sm">${fmt(tt.t, 4)}</span></div>
         <div class="stats-cell"><span class="body-sm text-muted">Grados de libertad (N−1)</span><span class="title-sm">${tt.df}</span></div>
         <div class="stats-cell"><span class="body-sm text-muted">Valor p (una cola)</span><span class="title-sm">${fmt(tt.pOne, 4)}</span></div>
+        <div class="stats-cell"><span class="body-sm text-muted">Valor p (dos colas)</span><span class="title-sm">${fmt(tt.pTwo, 4)}</span></div>
         <div class="stats-cell"><span class="body-sm text-muted">α</span><span class="title-sm">0.05</span></div>
       </div>
-      <div class="card" style="background:${significativo ? 'rgba(107,203,119,.1)' : 'rgba(235,77,75,.08)'};border-color:${significativo ? 'var(--accent3)' : 'var(--accent2)'}">
+      <p class="body-sm text-muted">H₁: μO₂ &gt; μO₁ · Prueba t de Student para muestras relacionadas</p>`;
+    conclusionHtml = `
+      <div class="card flex-col gap-8" style="background:${significativo ? 'rgba(107,203,119,.1)' : 'rgba(235,77,75,.08)'};border-color:${significativo ? 'var(--accent3)' : 'var(--accent2)'}">
         <div style="display:flex;gap:10px;align-items:flex-start">
           <span style="font-size:1.4rem">${significativo ? '✅' : '⚠️'}</span>
-          <div class="flex-col gap-2">
-            <span class="body-md bold">${conclusion}</span>
-            <span class="body-sm text-muted">H₁: μO₂ &gt; μO₁ · Prueba t de Student para muestras relacionadas (una cola)</span>
+          <div class="flex-col gap-4">
+            <span class="title-sm">Conclusión</span>
+            <span class="body-md bold">${adv.conclusion.texto}</span>
+            <span class="body-sm text-muted">${adv.conclusion.rechazaNormalidad
+              ? 'Se rechazó la normalidad de Δ (Shapiro-Wilk, p ≤ 0.05): se usa la prueba de Wilcoxon.'
+              : 'No se rechazó la normalidad de Δ: se usa la prueba t.'}</span>
+            <span class="body-sm text-muted">${adv.conclusion.nota}</span>
           </div>
         </div>
       </div>`;
@@ -528,6 +539,9 @@ function renderEstadisticas(d, tt, kabPorItem, kabGlobal) {
       ${tHtml}
     </div>
 
+    ${renderAvanzado(adv)}
+    ${conclusionHtml}
+
     <div class="card flex-col gap-8">
       <div class="title-sm">🧠 Encuesta de concientización (KAB)</div>
       ${kabRows}
@@ -536,6 +550,84 @@ function renderEstadisticas(d, tt, kabPorItem, kabGlobal) {
         <span class="title-sm text-accent">${fmt(kabGlobal)}</span>
       </div>
     </div>`;
+}
+
+function renderAvanzado(adv) {
+  const f = (x, d = 3) => (x === null || x === undefined || Number.isNaN(x)) ? '—' : Number(x).toFixed(d);
+  const p = x => (x === null || x === undefined || Number.isNaN(x)) ? '—' : (x < 0.0001 ? '< 0.0001' : x.toFixed(4));
+  const cell = (k, v) => `<div class="stats-cell"><span class="body-sm text-muted">${k}</span><span class="title-sm">${v}</span></div>`;
+  const { shapiro: sw, wilcoxon: wx, ci, dz, rWilcoxon: r, techo, constructos, flujo } = adv;
+
+  const normalidad = sw
+    ? `<div class="stats-grid">${cell('W de Shapiro-Wilk', f(sw.W, 4))}${cell('Valor p', p(sw.p))}</div>
+       <p class="body-sm" style="color:${sw.p <= 0.05 ? 'var(--accent2)' : 'var(--text-muted)'}">${sw.p <= 0.05
+         ? '⚠️ p ≤ 0.05: se rechaza la normalidad de Δ.' : 'p &gt; 0.05: no se rechaza la normalidad de Δ.'}</p>`
+    : '<p class="body-sm text-muted">Se requieren al menos 3 participantes con Δ no constante.</p>';
+
+  const wilcoxon = wx
+    ? `<div class="stats-grid">
+         ${cell('W⁺ (suma de rangos positivos)', f(wx.wPlus, 1))}
+         ${cell('W⁻ (suma de rangos negativos)', f(wx.wMinus, 1))}
+         ${cell('Pares sin empate con cero', wx.n)}
+         ${cell('Z (una cola)', f(wx.zOne))}
+         ${cell('Z (dos colas)', f(wx.zTwo))}
+         ${cell('Valor p (una cola, O₂ &gt; O₁)', p(wx.pOne))}
+         ${cell('Valor p (dos colas)', p(wx.pTwo))}
+       </div>
+       <p class="body-sm text-muted">Se excluyen los Δ = 0; rangos promedio en empates de |Δ|; aproximación normal con corrección por empates y por continuidad.</p>`
+    : '<p class="body-sm text-muted">Todos los Δ son 0: no hay pares para ordenar.</p>';
+
+  const efecto = `<div class="stats-grid">
+      ${cell('d de Cohen (dz = media Δ / DE Δ)', f(dz))}
+      ${cell(`r de Wilcoxon (Z / √N, N = ${adv.n} pares)`, f(r))}
+      ${cell('IC 95 % de la media de Δ', ci ? `[${f(ci.inf)} ; ${f(ci.sup)}]` : '—')}
+    </div>`;
+
+  const techoHtml = `<div class="stats-grid">
+      ${cell(`Pre-test = ${techo.max}`, `${techo.pre.n} (${f(techo.pre.pct, 1)} %)`)}
+      ${cell(`Post-test = ${techo.max}`, `${techo.post.n} (${f(techo.post.pct, 1)} %)`)}
+    </div>`;
+
+  const filasC = constructos.map(c => {
+    const dpp = c.dpp;
+    const color = dpp === null ? 'var(--text-muted)' : dpp > 0 ? 'var(--accent3)' : dpp < 0 ? 'var(--accent2)' : 'var(--text-muted)';
+    return `<div style="display:grid;grid-template-columns:1fr auto auto auto;gap:10px;padding:8px 0;border-bottom:1px solid var(--surface2);align-items:center">
+      <span class="body-sm">${c.constructo}</span>
+      <span class="body-sm" style="text-align:right">${f(c.prePct, 1)} %</span>
+      <span class="body-sm" style="text-align:right">${f(c.postPct, 1)} %</span>
+      <span class="body-sm bold" style="text-align:right;color:${color}">${dpp === null ? '—' : (dpp > 0 ? '+' : '') + dpp.toFixed(1)} pp</span>
+    </div>`;
+  }).join('');
+  const cabC = `<div style="display:grid;grid-template-columns:1fr auto auto auto;gap:10px;padding-bottom:6px;border-bottom:1.5px solid var(--border)">
+      <span class="body-sm text-muted">Tipo de fraude</span><span class="body-sm text-muted">Pre</span><span class="body-sm text-muted">Post</span><span class="body-sm text-muted">Cambio</span></div>`;
+
+  const excl = flujo.excluidos.length
+    ? flujo.excluidos.map(e => `<li class="body-sm"><strong>${e.codigo}</strong> — ${e.motivo}</li>`).join('')
+    : '<li class="body-sm text-muted">Ninguno</li>';
+  const flujoHtml = `<div class="stats-grid">${cell('Participantes registrados', flujo.registrados)}${cell('Participantes analizados', flujo.analizados)}${cell('Participantes excluidos', flujo.participantesExcluidos)}${cell('Sesiones repetidas descartadas', flujo.sesionesRepetidas)}</div>
+      <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">${excl}</ul>
+      ${flujo.scoreDistinto ? `<p class="body-sm" style="color:var(--accent2)">⚠️ ${flujo.scoreDistinto} registro(s) cuyo puntaje guardado no coincide con las respuestas recalculadas.</p>` : ''}`;
+
+  const card = (t, body) => `<div class="card flex-col gap-12"><div class="title-sm">${t}</div>${body}</div>`;
+  return [
+    card('📐 Normalidad de Δ (Shapiro-Wilk)', normalidad),
+    card('🧪 Prueba de Wilcoxon de rangos con signo', wilcoxon),
+    card('📏 Tamaño del efecto e intervalo de confianza', efecto),
+    card('🔝 Efecto techo', techoHtml),
+    card('🎯 Aciertos por tipo de fraude (pre vs post)', cabC + filasC),
+    card('🧾 Flujo de datos', flujoHtml),
+  ].join('');
+}
+
+export function exportarEstadisticasAnonimoCSV() {
+  if (!_statsAnon.length) { alert('No hay datos para exportar.'); return; }
+  const blob = new Blob(['\ufeff' + csvDeFilas(_statsAnon, TEST_QUESTIONS_A.length)], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `OjoAlFraude_analisis_anonimo_${Date.now()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export function exportarEstadisticasCSV() {

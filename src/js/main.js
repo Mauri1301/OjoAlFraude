@@ -38,7 +38,7 @@ import {
   toggleEscenario, togglePregunta,
   editarEscenario, editarPregunta, guardarEdicion,
   importarContenido, sincronizarEnlaces, sincronizarConsequencias, sincronizarOpciones, sincronizarNarracion, filtrarParticipantes, verDetalleSesion, volverADetalle, switchTestTab, eliminarParticipante,
-  cargarEstadisticas, exportarEstadisticasCSV, migrarKAB,
+  cargarEstadisticas, exportarEstadisticasCSV, exportarEstadisticasAnonimoCSV, migrarKAB,
 } from './admin-ui.js';
 
 
@@ -133,6 +133,7 @@ Object.assign(window, {
   eliminarParticipante,
   cargarEstadisticas,
   exportarEstadisticasCSV,
+  exportarEstadisticasAnonimoCSV,
   migrarKAB,
   // admin — contenido
   cargarEscenarios,
